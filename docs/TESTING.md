@@ -26,7 +26,7 @@ everything below is hands-on.
 - [ ] LMB fires one projectile; ammo counter decrements.
 - [ ] Holding LMB does not auto-fire (semi-auto).
 - [ ] Fire rate caps at ~4 shots/second; early clicks are buffered, not dropped.
-- [ ] Projectiles stop on walls.
+- [ ] Projectiles stop on walls and on both cover blocks.
 - [ ] R with a partial magazine starts a reload; RELOADING shows; ~1.2 s later the mag is full.
 - [ ] Firing on an empty magazine auto-starts a reload.
 - [ ] Dashing during a reload does not cancel it; the reload still completes.

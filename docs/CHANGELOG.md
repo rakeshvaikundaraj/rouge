@@ -32,3 +32,7 @@ Scope per DESIGN 13.1 + 12b Tier A + 13b (debug tools).
 - `chaser.tscn` is an inherited scene of `enemy_base.tscn` so structure stays in one place.
 - `attack_range` / `recover_time` / `attack_pause` are not `EnemyData` fields; they live in `GameConstants` as `CHASER_*` until Phase 4 adds behavior data.
 - Enemies and the player do not physically collide (separate physics layers); the chaser stops at its attack range.
+
+### Fixed
+- **Bullets passed through walls.** `projectile_base.tscn` set `monitorable = false`; with that flag the Area2D never reported its own `body_entered` overlaps in Godot 4.6.1, so projectiles flew through the world. Removed the flag. Verified headlessly on all four outer walls, both cover blocks, enemy damage, and the real weapon-firing path (12/12 checks).
+
