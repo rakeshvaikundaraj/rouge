@@ -1,0 +1,7 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://entities/enemies/chaser.gd" id="1_chaser"]
+[ext_resource type="PackedScene" path="res://entities/enemies/enemy_base.tscn" id="2_base"]
+
+[node name="Chaser" instance=ExtResource("2_base")]
+script = ExtResource("1_chaser")
