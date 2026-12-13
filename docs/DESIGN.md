@@ -1,265 +1,457 @@
-# Top-Down Roguelite — Project Structure & Build Instructions
-**Target engine:** Godot 4 (GDScript)
-**Audience:** opencode (AI coding agent) — build this incrementally, phase by phase, per the order at the bottom.
-**Scope note:** Prototype/personal project, not for release. Use free/open-source placeholder sprites throughout (Kenney.nl assets recommended, consistent with the other project in this workspace).
+# Top-Down Roguelite (Project 1) — Structure & Build Instructions (v2)
+
+**Engine:** Godot 4, GDScript
+**Audience:** opencode (AI coding agent). Build phase by phase in the order given in section 13. Do not skip ahead.
+**Scope:** Personal/portfolio project, not for release. Gameplay-first. Art is placeholder until the real pixel art exists (see section 2).
+
+Values marked **[DEFAULT]** are starting numbers or choices to be tuned by playtesting. Do not treat them as final design decisions. Keep them in data resources, never hard-coded in scripts, so they can be changed without touching code.
 
 ---
 
-## 1. Design Summary (context for the agent)
+## 1. Design Summary
 
-- **Genre:** Top-down action roguelite, room-by-room dungeon crawler.
-- **Difficulty target:** Between a bullet-heaven (auto-fire, low-skill defense) and a precision platformer (frame-perfect input). Achieved via **telegraphed enemy attacks + meaningful hit damage + a skill-expressive dash**, with no platforming-tier execution demands.
-- **Controls:** Move (8-dir/analog) + Attack (single button, current weapon) + Dash (i-frame dodge, always available) + Special (cooldown ability, randomized per run from a pool of 5).
-- **Run structure:** 8–15 rooms per run, branching path, ending in a boss. Permadeath. Runs ~10–15 minutes.
-- **Replayability:** Upgrade-card choices after each room (synergy families), randomized special skill each run, light meta-progression between runs.
+- **Inspiration:** Honkai: Star Rail's Simulated Universe. The player ascends floor by floor, moving through zones of different types.
+- **Zone types:** Combat, Relief/Workbench, Reward, Boss.
+- **Perspective:** Top-down, room/arena based, retro pixel-art look.
+- **Difficulty target:** Between a bullet-heaven (auto-fire, low-skill defense) and a precision platformer. Achieved with telegraphed enemy attacks, meaningful hit damage, and a skill-expressive dash. No platforming-grade input demands.
+- **Controls:** Move, Aim/Shoot, Reload, Dash (i-frames), Active Skill (bound to the equipped weapon).
+- **Weapons:**
+  - Infinite reserve ammo. Pacing comes from magazine size and reload time.
+  - Modular assembly from parts in slots: **Nozzle, Mag, Handle**. A Rifle swaps the Nozzle slot for a **Scope** slot.
+  - Each base gun has a **unique signature rare part**.
+  - Active skills belong to the weapon, **not** to the character. Swapping weapons swaps the skill.
+- **Run structure:** Short runs. Permadeath. Floors ascend in difficulty.
+- **Replayability engine:** Part combinations and weapon-skill pairings, varied zone order, and different enemy/terrain mixes per zone.
 
 ---
 
-## 2. Folder Structure
+## 1b. Agent Working Rules (read before writing any code)
+
+1. **One phase at a time.** At the end of each phase, stop and report: what was built, how to test it, known issues, and any assumptions made. Do not start the next phase until told to.
+2. **Do not add features that are not in this document.** If something seems necessary, ask first, or list it as a suggestion in the report.
+3. **Static typing everywhere** in GDScript: typed variables, typed function signatures, typed arrays.
+4. **No hard-coded gameplay numbers.** Values live in data resources or a central `constants.gd`.
+5. **Decouple with signals.** Use `EventBus` for cross-system communication. Avoid brittle node-path lookups such as `get_node("../../X")`.
+6. **Keep scripts small and single-purpose** (about 300 lines maximum; split into components beyond that).
+7. **Placeholder art must always work.** No feature may depend on final sprites.
+8. **Single seeded RNG.** All randomness (rewards, spawns, zone order, drops) goes through one `RunRNG` autoload with a seed chosen at run start. Show the seed in the debug overlay. This makes bugs reproducible.
+9. **Save files carry a `save_version` key.** Loading a missing, older, or corrupted save must never crash; fall back to defaults.
+10. **Git discipline.** Add a standard Godot `.gitignore` (at minimum `.godot/` and export artifacts). Commit at the end of each phase and at each meaningful step, with clear messages.
+11. **Maintain `docs/CHANGELOG.md` and `docs/TESTING.md`** (a short manual test checklist per phase), updated every phase.
+12. **Debug build only tools.** Debug tools (section 13b) must be disabled in release exports via `OS.is_debug_build()`.
+
+---
+
+## 2. Art & Audio Approach
+
+- **Original art by the developer:** player character sprites and modular gun sprites (each part drawn as its own sprite so parts can be composed visually).
+- **Original chiptune music** by the developer.
+- **Free tilesets** for environments (16x16 packs, e.g. Kenney).
+- Until the real art exists, use flat-colored placeholder rectangles/circles. Every entity must work with placeholder art. Never block gameplay work on art.
+- Weapon visuals: build the gun sprite at runtime by stacking part sprites at fixed attachment points (see `WeaponAssembler` in section 7).
+
+---
+
+## 3. Project Settings (configure before Phase 1)
+
+- **Base resolution:** 480x270 (16:9). Scales to 1920x1080 at exactly 4x.
+- **Tile/sprite size:** 16x16 px. All sprites, tilesets, and collision shapes use this grid.
+- **Room playable area:** about 26x14 tiles (416x224 px). Leaves margin for HUD.
+- **Project Settings, Display, Window:**
+  - Viewport Width/Height: 480 / 270
+  - Window Override (test size): 1920 / 1080
+  - Stretch Mode: `canvas_items`
+  - Stretch Aspect: `keep`
+  - Stretch Scale Mode: `integer`
+- **Rendering, Textures:** Default Texture Filter = `Nearest`.
+- **TileSet:** one shared TileSet resource, tile size 16x16.
+- **Camera:** `Camera2D`, zoom 1, pixel-snapped, minimal smoothing.
+- **Input map actions:** `move_up`, `move_down`, `move_left`, `move_right`, `shoot`, `reload`, `dash`, `skill`, `interact`, `pause`.
+
+---
+
+## 4. Folder Structure
 
 ```
 res://
 ├── autoloads/
-│   ├── game_manager.gd          # Persistent meta-progression, save/load
-│   ├── run_manager.gd           # Current run state (rooms cleared, currency, upgrades held)
-│   └── event_bus.gd             # Global signals (enemy_died, room_cleared, player_hit, etc.)
+│   ├── game_manager.gd        # Meta-progression, save/load (ConfigFile)
+│   ├── run_manager.gd         # Current run state
+│   ├── run_rng.gd             # Single seeded RNG for the whole run
+│   ├── debug_tools.gd         # F1 overlay and cheats (debug builds only)
+│   └── event_bus.gd           # Global signals
 ├── data/
-│   ├── weapons/                 # WeaponData .tres resources
-│   ├── specials/                # SpecialSkillData .tres resources (5 total)
-│   ├── upgrades/                # UpgradeCardData .tres resources
-│   ├── enemies/                 # EnemyData .tres resources
-│   └── rooms/                   # RoomLayoutData .tres resources (spawn tables per room type)
+│   ├── weapons/               # WeaponData .tres (one per base gun)
+│   ├── parts/                 # WeaponPart .tres (all parts incl. signature parts)
+│   ├── skills/                # ActiveSkillData .tres (one per base gun)
+│   ├── enemies/               # EnemyData .tres
+│   ├── zones/                 # ZoneData .tres (spawn tables, terrain per zone)
+│   └── floors/                # FloorData .tres (floor sequence + scaling)
 ├── entities/
 │   ├── player/
-│   │   ├── player.tscn
-│   │   ├── player.gd
-│   │   ├── player_dash.gd       # Dash/i-frame component
-│   │   ├── player_attack.gd     # Weapon-fire component
-│   │   └── player_special.gd    # Special-skill component
+│   │   ├── player.tscn / player.gd
+│   │   ├── player_dash.gd
+│   │   ├── player_weapon.gd       # Shooting, magazine, reload
+│   │   └── player_skill.gd        # Runs the equipped weapon's active skill
 │   ├── enemies/
-│   │   ├── enemy_base.tscn
-│   │   ├── enemy_base.gd        # Shared enemy logic (health, telegraph, death)
-│   │   ├── chaser.gd
-│   │   ├── shooter.gd
-│   │   ├── lobber.gd
-│   │   ├── charger.gd
-│   │   └── splitter.gd
+│   │   ├── enemy_base.tscn / enemy_base.gd
+│   │   ├── chaser.gd, shooter.gd, lobber.gd, charger.gd, splitter.gd
+│   │   └── boss_base.gd
 │   └── projectiles/
-│       ├── projectile_base.tscn
-│       └── projectile_base.gd
-├── rooms/
-│   ├── room_base.tscn            # Shared room scaffold (walls, doors, spawn points)
-│   ├── room_base.gd
-│   ├── combat_room.tscn
-│   ├── elite_room.tscn
-│   ├── treasure_room.tscn
-│   ├── shop_room.tscn
-│   └── boss_room.tscn
+│       └── projectile_base.tscn / projectile_base.gd
+├── weapons/
+│   ├── weapon_instance.gd         # Runtime assembled weapon (computed stats)
+│   ├── weapon_assembler.gd        # Builds WeaponInstance + visual from parts
+│   └── part_inventory.gd          # Parts the player owns this run
+├── zones/
+│   ├── zone_base.tscn / zone_base.gd
+│   ├── combat_zone.tscn
+│   ├── relief_zone.tscn           # Workbench + healing
+│   ├── reward_zone.tscn
+│   └── boss_zone.tscn
 ├── systems/
-│   ├── run_generator.gd          # Builds the branching room graph for a run
-│   ├── upgrade_system.gd         # Presents 3-card choice, applies effects
-│   ├── special_skill_roller.gd   # Randomly assigns 1-of-5 specials at run start
-│   ├── door.gd                   # Locks/unlocks between rooms, triggers transitions
-│   └── telegraph.gd              # Reusable "attack warning" visual component
+│   ├── floor_generator.gd         # Builds the zone sequence for a floor
+│   ├── zone_selector.gd           # Portal choice between zones
+│   ├── reward_system.gd           # Rolls part/reward choices
+│   ├── workbench_system.gd        # Part swapping logic
+│   ├── telegraph.gd               # Reusable attack-warning component
+│   └── portal.gd                  # Leaves a cleared zone
 ├── ui/
-│   ├── hud.tscn                  # HP, dash cooldown, special cooldown, currency
-│   ├── upgrade_card_ui.tscn
-│   ├── minimap.tscn
-│   └── run_summary.tscn          # End-of-run screen (death or clear)
+│   ├── hud.tscn                   # HP, ammo/mag, reload, dash CD, skill CD
+│   ├── workbench_ui.tscn
+│   ├── reward_choice_ui.tscn
+│   ├── zone_select_ui.tscn
+│   └── run_summary.tscn
 └── main/
-    ├── main.tscn                  # Boot scene → menu → run
-    └── run.tscn                    # Active-run root, holds current room instance
+    ├── main.tscn
+    └── run.tscn
 ```
 
 ---
 
-## 3. Autoload Singletons
+## 5. Autoloads
 
-### `GameManager` (persistent across runs)
-- Holds meta-progression: unlocked weapons, unlocked specials (still capped at 5 active per run, but pool can grow), permanent stat nodes if added later.
-- Save/load to `user://save.cfg` (mirror the pattern already used in the grapple platformer project: stable IDs, ConfigFile).
-- Starts a new run by calling `RunManager.start_new_run()`.
+### `GameManager`
+- Persistent meta-progression: unlocked weapons and parts that can appear in runs.
+- Save/load to `user://save.cfg` with `ConfigFile`. Use stable string IDs for every weapon, part, and skill (never array indices).
+- Starts runs via `RunManager.start_new_run()`.
 
-### `RunManager` (reset every run)
-- Tracks: current HP/max HP, equipped weapon, active special skill (rolled at run start), dash cooldown state, currency collected this run, upgrades taken this run, room graph + current room index.
-- Exposes `apply_upgrade(upgrade: UpgradeCardData)`.
-- Exposes `end_run(success: bool)` → hands off to `run_summary.tscn` and back to `GameManager`.
+### `RunManager`
+- Current run state: HP/max HP, current floor index, current zone, equipped weapon (`WeaponInstance`), part inventory, run currency, upgrades/boons taken.
+- `start_new_run()`: reset state, pick the starting weapon, build floor 1.
+- `end_run(success: bool)`: hand off to `run_summary.tscn`, report to `GameManager`.
 
-### `EventBus`
-- Signals: `enemy_died(enemy)`, `player_hit(amount)`, `room_cleared(room)`, `door_unlocked(door)`, `upgrade_chosen(upgrade)`, `special_triggered()`, `dash_used()`.
-- Decouples UI, audio, and systems from direct node references.
+### `EventBus` signals
+`enemy_died`, `player_hit`, `enemy_hit`, `weapon_fired`, `reload_started`, `reload_finished`, `dash_used`, `skill_used`, `zone_cleared`, `part_equipped`, `weapon_changed`, `floor_started`, `floor_cleared`.
 
 ---
 
-## 4. Data-Driven Resources (Custom Resource scripts)
+## 6. Data Resources (Custom Resource classes)
 
-Use `class_name` + `extends Resource` for each so designers (you) can create `.tres` instances in the editor without touching code.
+Use `class_name` + `extends Resource`. Create `.tres` instances in the editor.
 
-### `WeaponData`
 ```gdscript
 class_name WeaponData
 extends Resource
 
-@export var weapon_name: String
-@export var damage: float
-@export var fire_rate: float          # seconds between shots/swings
-@export var shape: String             # "single", "spread", "melee_arc", "piercing"
-@export var projectile_scene: PackedScene  # null for melee
-@export var icon: Texture2D
+@export var id: String                       # "pistol", "smg", "shotgun", "rifle"
+@export var display_name: String
+@export var base_damage: float
+@export var base_fire_rate: float            # shots per second
+@export var base_mag_size: int
+@export var base_reload_time: float
+@export var base_spread: float               # degrees
+@export var base_projectile_speed: float
+@export var pellets_per_shot: int = 1        # shotgun > 1
+@export var fire_mode: String = "semi"       # "semi" or "auto"
+@export var slots: Array[String] = ["nozzle", "mag", "handle"]  # rifle: ["scope", "mag", "handle"]
+@export var default_parts: Array[WeaponPart] # parts equipped at run start
+@export var signature_part: WeaponPart       # the unique rare part for this gun
+@export var active_skill: ActiveSkillData
+@export var sprite_base: Texture2D
 ```
 
-### `SpecialSkillData`
 ```gdscript
-class_name SpecialSkillData
+class_name WeaponPart
 extends Resource
 
-@export var skill_name: String
-@export var cooldown: float
-@export var icon: Texture2D
-@export var effect_id: String   # matched in player_special.gd via match/switch
-```
-Create exactly 5 `.tres` instances here (e.g. `nova_burst`, `turret_drop`, `shield_pulse`, `chain_lightning`, `time_slow`). `effect_id` drives a `match` statement in `player_special.gd` — keeps logic centralized while data stays swappable.
-
-### `UpgradeCardData`
-```gdscript
-class_name UpgradeCardData
-extends Resource
-
-@export var title: String
+@export var id: String
+@export var display_name: String
+@export var slot: String                     # "nozzle", "mag", "handle", "scope"
+@export var rarity: String                   # "common", "uncommon", "rare"
+@export var is_signature: bool = false
+@export var weapon_id: String = ""           # if set, only fits that base gun
+@export var stat_mods: Dictionary = {}       # e.g. {"damage_mult": 1.2, "mag_size_add": 4}
+@export var special_effect_id: String = ""   # for signature/rare parts with unique behavior
 @export var description: String
-@export var family: String       # "fire", "poison", "control", "multishot", "lifesteal", "stat"
-@export var icon: Texture2D
-@export var effect_id: String    # matched in upgrade_system.gd
+@export var sprite: Texture2D
 ```
 
-### `EnemyData`
+```gdscript
+class_name ActiveSkillData
+extends Resource
+
+@export var id: String
+@export var display_name: String
+@export var cooldown: float
+@export var effect_id: String                # matched in player_skill.gd
+@export var icon: Texture2D
+```
+
 ```gdscript
 class_name EnemyData
 extends Resource
 
-@export var enemy_name: String
+@export var id: String
 @export var max_hp: float
 @export var move_speed: float
-@export var telegraph_time: float   # seconds of warning before attack fires
+@export var telegraph_time: float
 @export var damage: float
-@export var behavior: String        # "chaser", "shooter", "lobber", "charger", "splitter"
+@export var behavior: String                 # "chaser","shooter","lobber","charger","splitter"
 ```
 
-### `RoomLayoutData`
 ```gdscript
-class_name RoomLayoutData
+class_name ZoneData
 extends Resource
 
-@export var room_type: String            # "combat", "elite", "treasure", "shop", "boss"
-@export var enemy_spawn_table: Array[EnemyData]
+@export var zone_type: String                # "combat","relief","reward","boss"
+@export var enemy_pool: Array[EnemyData]
+@export var enemy_count_range: Vector2i
+@export var terrain_id: String               # picks tileset/layout variant
 @export var difficulty_tier: int
 ```
 
+```gdscript
+class_name FloorData
+extends Resource
+
+@export var floor_index: int
+@export var zone_sequence_template: Array[String]  # e.g. combat, combat, relief, reward, combat, boss
+@export var enemy_hp_mult: float = 1.0
+@export var enemy_damage_mult: float = 1.0
+@export var boss: EnemyData
+```
+
+**Stat key vocabulary for `stat_mods`** (keep a single constant list in `weapon_stats.gd` and use it everywhere): `damage_mult`, `fire_rate_mult`, `mag_size_add`, `reload_time_mult`, `spread_mult`, `projectile_speed_mult`, `pellets_add`, `range_mult`.
+
 ---
 
-## 5. Player Systems
+## 7. Weapon System (core of the game)
 
-### `player.gd` (root controller)
-- Holds references to `player_dash.gd`, `player_attack.gd`, `player_special.gd` as child nodes/components.
-- Handles HP, damage-taking (respects dash i-frames), death → `RunManager.end_run(false)`.
-- Input map: `move_*` (4 or analog), `attack`, `dash`, `special`.
+### Parts and slots
+| Slot | Typical stat influence **[DEFAULT]** |
+|---|---|
+| Nozzle | damage, spread, projectile speed, range |
+| Scope (Rifle only, replaces Nozzle) | spread reduction, range, damage on aimed shots |
+| Mag | magazine size, reload time |
+| Handle | fire rate, spread stability, aim feel |
+
+### `WeaponInstance` (runtime)
+- Built from a `WeaponData` plus a dictionary `{slot: WeaponPart}`.
+- Computes final stats: start from base stats, apply each equipped part's `stat_mods` in a fixed order (all `*_add` first, then all `*_mult`).
+- Exposes `current_mag`, `mag_size`, `reload_time`, `fire_interval`, `damage`, `spread`, etc.
+- Recomputes whenever a part changes (emit `EventBus.part_equipped`).
+- A part's `special_effect_id` is handled by a `match` in one place (`weapon_effects.gd`), called from fire/hit hooks. Signature parts rely on this.
+
+### `WeaponAssembler`
+- Takes a `WeaponInstance` and builds the gun's visual by placing each part's sprite at fixed attachment offsets on a base gun sprite.
+- Missing sprite = draw a placeholder rectangle in the part's slot color.
+
+### `PartInventory`
+- Holds all parts the player owns this run (equipped and spare).
+- Rules: one part per slot per weapon. A part can only be equipped if `slot` matches an available slot of the weapon, and `weapon_id` is empty or matches.
+
+### Shooting and reload (`player_weapon.gd`)
+- Fire per `fire_mode` and `fire_interval` while `current_mag > 0`.
+- Infinite reserve: reload always refills to `mag_size`. No reserve counter anywhere.
+- `reload` action starts a reload taking `reload_time`; shooting is blocked during it. Auto-reload when the mag hits 0 and the player tries to shoot.
+- Dash **[DEFAULT]** does not cancel a reload. Reload progress continues while dashing.
+- Emit `EventBus.reload_started` / `reload_finished` for HUD and audio.
+
+### Starting weapons **[DEFAULT]**
+Four base guns to start, each with a signature rare part and an active skill:
+1. **Pistol**: balanced, semi-auto.
+2. **SMG**: high fire rate, low damage, auto.
+3. **Shotgun**: multiple pellets, short effective range.
+4. **Rifle**: slow, high damage, Scope slot instead of Nozzle.
+
+### Active skills (weapon-bound) **[DEFAULT, placeholders to refine]**
+Each base gun has exactly one skill with a cooldown (no mana). `effect_id` values matched in `player_skill.gd`:
+- Pistol: quick-draw burst (rapid volley of shots ignoring spread).
+- SMG: overclock (temporary fire-rate boost, no reload during it).
+- Shotgun: point-blank blast (wide knockback cone).
+- Rifle: piercing shot (high-damage beam through all enemies in a line).
+
+Skill input: `skill` action. Skill cooldown is shown on the HUD with the equipped weapon's icon.
+
+---
+
+## 8. Player
+
+### `player.gd`
+- 8-directional or analog movement, snappy start/stop, fixed base speed.
+- HP, damage intake (respects dash i-frames), death calls `RunManager.end_run(false)`.
+- Aim: **mouse aim [DEFAULT]**, with an optional controller-stick mode. Isolate aim reading in one function so it can be swapped.
 
 ### `player_dash.gd`
-- On input: brief speed burst (e.g. 0.15–0.2s) in current move direction (or facing direction if idle).
-- Grants i-frames for the dash duration + small buffer (~0.05s) after.
-- Fixed cooldown (e.g. 0.6–1s) — tune during playtesting. No resource cost, just cooldown, matching the "simple" input goal.
-- Emits `EventBus.dash_used()` for VFX/audio hooks.
+- On `dash`: short burst (about 0.15 to 0.2 s **[DEFAULT]**) in move direction, or aim direction if idle.
+- I-frames for the dash duration plus a small buffer.
+- Fixed cooldown **[DEFAULT 0.8 s]**. No resource cost.
 
-### `player_attack.gd`
-- Reads currently equipped `WeaponData`.
-- On `attack` held/pressed, fires per `fire_rate`, spawning `projectile_scene` (or doing a melee hit-check) per `shape`.
-- Weapon swap: pickup nodes in rooms call `player_attack.equip(weapon_data)`.
-
-### `player_special.gd`
-- Holds the run's rolled `SpecialSkillData` (set once by `special_skill_roller.gd` at run start — **not** re-rolled mid-run, only between runs).
-- On `special` press: if cooldown ready, run `match effect_id` to execute the specific effect, start cooldown, emit `EventBus.special_triggered()`.
+### `player_skill.gd`
+- Reads the equipped weapon's `active_skill`. When the weapon changes, load the new skill and keep cooldown states per weapon so swapping is not an exploit **[DEFAULT]**: cooldown stays with the weapon.
 
 ---
 
-## 6. Enemy Systems
+## 9. Enemies
 
 ### `enemy_base.gd`
-- Holds `EnemyData`, current HP, state machine: `idle → telegraph → attack → recover`.
-- **Telegraph is mandatory for every enemy type** — this is the core difficulty-tuning mechanism. Use `telegraph.gd` component to flash/highlight before any damaging action fires.
-- On death: `EventBus.enemy_died(self)`, drop currency/pickup chance, queue_free.
+- State machine: `idle -> telegraph -> attack -> recover`.
+- Mandatory telegraph for every damaging action, using `telegraph.gd`. This is the main difficulty-tuning lever.
+- HP and damage scaled by the current `FloorData` multipliers.
+- On death: `EventBus.enemy_died`, chance of currency drop, `queue_free`.
 
-### Behavior scripts (extend `enemy_base.gd`)
-- `chaser.gd` — moves directly toward player, melee attack on contact after telegraph.
-- `shooter.gd` — keeps distance, fires projectile after telegraph.
-- `lobber.gd` — arcs a slow AoE projectile that lands with a telegraphed warning circle (classic "get out of the red zone" pattern).
-- `charger.gd` — telegraphs a windup, then dashes in a straight line (punishes standing still, rewards a well-timed player dash).
-- `splitter.gd` — on death, spawns 2 smaller weaker instances (adds late-run chaos without new content).
+### Behaviors (extend `enemy_base.gd`)
+- `chaser.gd`: runs at the player, melee after telegraph.
+- `shooter.gd`: keeps distance, fires after telegraph.
+- `lobber.gd`: slow arcing AoE with a warning circle on the ground.
+- `charger.gd`: telegraphed straight-line dash.
+- `splitter.gd`: splits into two smaller enemies on death.
+- `boss_base.gd`: multi-phase pattern chaining of the above attack types, one boss per floor via `FloorData.boss`.
 
-Mix 3–5 of these per combat room based on `difficulty_tier`.
-
----
-
-## 7. Room & Run Flow
-
-### `run_generator.gd`
-- Builds a simple branching graph: e.g. 3 paths of 4–6 rooms converging before the boss room. Doesn't need to be a full graph algorithm — a hand-authored set of path templates picked randomly is enough for solo scope.
-- Assigns `RoomLayoutData` per node based on room type distribution (mostly combat, occasional elite/treasure/shop).
-
-### `room_base.gd`
-- Instantiates enemies from its `RoomLayoutData.enemy_spawn_table` on room entry.
-- Locks all `door.gd` instances until `enemy_count == 0`.
-- On clear: emits `EventBus.room_cleared(self)`, unlocks doors, triggers `upgrade_system.gd` to show 3 cards (skip for treasure/shop rooms, which have their own reward flow).
-
-### `door.gd`
-- Visual lock/unlock state, handles scene transition to the next room in the graph when the player walks through.
+Terrain variety per zone (`terrain_id`) changes layout/cover, so the same enemies play differently across zones.
 
 ---
 
-## 8. Upgrade System
+## 10. Floors and Zones
 
-### `upgrade_system.gd`
-- On trigger: pull 3 random `UpgradeCardData` (weighted so a card the player already has synergy with is more likely — optional nice-to-have, skip in first pass).
-- Show `upgrade_card_ui.tscn`, pause gameplay, wait for selection.
-- On pick: `RunManager.apply_upgrade(card)` → `match effect_id` applies the stat change, weapon mod, or special mod.
+### `floor_generator.gd`
+- For floor N, take `FloorData.zone_sequence_template` and create the ordered list of `ZoneData` instances.
+- **[DEFAULT]** Template shape: combat, combat, reward, combat, relief, combat, reward, boss. Randomize some positions within constraints (the boss is always last, a relief always comes before the boss).
+- Floor difficulty scales through `FloorData` multipliers.
 
-**First-pass upgrade families to implement (minimum viable set):**
-1. **Stat** — +damage, +move speed, +max HP, -special cooldown, -dash cooldown
-2. **Fire** — weapon applies burn-over-time
-3. **Multishot** — weapon fires +1 extra projectile
-4. **Lifesteal** — heal a % of damage dealt
-5. **Control** — weapon applies a brief slow/knockback on hit
+### `zone_selector.gd` and `portal.gd`
+- **[DEFAULT]** After clearing a zone, show 2 portals leading to the next zone options, each labeled with its zone type. When the sequence has one fixed next zone, show a single portal.
 
-(Expand families later; this set alone gives combinable variety.)
+### Zone behavior
+- **Combat:** doors lock on entry, enemies spawn per `ZoneData`, doors unlock when all are dead, emit `zone_cleared`.
+- **Relief/Workbench:** no enemies. Heal a portion of HP **[DEFAULT 30%]** and open the Workbench (below).
+- **Reward:** choose 1 of 3 offered rewards (parts, boons, or a weapon). See `reward_system.gd`.
+- **Boss:** the floor boss. Clearing it ends the floor and starts the next floor with scaled difficulty.
 
----
+### `workbench_system.gd`
+- Lets the player equip/unequip parts from `PartInventory` onto the current weapon, and swap the whole weapon if they own more than one **[DEFAULT: max 2 weapons carried]**.
+- Shows before/after computed stats for any hovered part.
 
-## 9. Special Skill Pool (5, randomized per run)
-
-Roll one at `RunManager.start_new_run()` via `special_skill_roller.gd`, store in `player_special.gd`. Suggested starting five (swap freely):
-1. **Nova Burst** — AoE damage pulse centered on player.
-2. **Turret Drop** — temporary stationary turret that auto-fires at nearest enemy.
-3. **Shield Pulse** — brief damage immunity + knockback on activation (distinct from dash's i-frames — this one also pushes enemies back).
-4. **Chain Lightning** — bounces damage between nearby enemies.
-5. **Time Slow** — briefly slows all enemies/projectiles in the room (pure utility, no damage).
+### `reward_system.gd`
+- Rolls 3 options weighted by rarity **[DEFAULT: common 70 / uncommon 25 / rare 5, rising slightly with floor index]**.
+- A base gun's signature part only enters the pool after that gun has been used this run **[DEFAULT]**.
+- No duplicate options in one roll.
 
 ---
 
-## 10. Meta-Progression (light layer)
+## 11. Meta-Progression (light)
 
-- `GameManager` tracks currency earned across runs (separate from in-run currency) and unlocks: new weapons added to the drop pool, cosmetic-only options if desired.
-- Keep this shallow — a small number of unlocks (5–10) is enough to make "one more run" feel worthwhile without turning into a grind.
+- `GameManager` stores unlocked base guns and parts for the reward pool, plus best floor reached.
+- A shallow unlock set (5 to 10 items) is enough. No grind layer.
 
 ---
 
-## 11. Suggested Build Order (phases for opencode)
+## 12. HUD
 
-1. **Phase 1 — Core movement & combat loop, single test room:** `player.gd`, dash, one weapon, one enemy type (chaser), manual room with no doors/graph yet. Validate feel first.
-2. **Phase 2 — Room system:** `room_base.gd`, `door.gd`, enemy spawn table, room-clear detection. Still one hardcoded room sequence (no branching yet).
-3. **Phase 3 — Enemy variety:** implement all 5 behavior scripts + telegraph system.
-4. **Phase 4 — Upgrade system:** 3-card UI, first-pass upgrade families, `RunManager` state tracking.
-5. **Phase 5 — Special skill system:** all 5 specials, run-start roll, cooldown UI.
-6. **Phase 6 — Run generation:** branching path templates, room type distribution, boss room + one boss enemy.
-7. **Phase 7 — Meta-progression & save:** `GameManager` persistence, unlock pool, run summary screen.
-8. **Phase 8 — Polish pass:** telegraph VFX clarity, hit feedback (screen shake/flash), audio hooks via `EventBus`, HUD.
+HP, current magazine count / mag size, reload indicator, dash cooldown, active skill icon + cooldown, current weapon name, floor number, run currency.
 
-Build and playtest after each phase before moving to the next — difficulty tuning (telegraph timing, dash cooldown, damage numbers) should happen empirically once Phase 1–3 are playable, not before.
+---
+
+## 12b. Game Feel (cheap features, high payoff)
+
+Each item is small (roughly an hour or less). Implement them as small, isolated components so they can be tuned or removed. All numbers are **[DEFAULT]**.
+
+**Tier A: build in Phase 1 (core feel; do not postpone)**
+1. **Input buffering (about 0.1 s).** If `dash`, `reload`, or `shoot` is pressed shortly before the current action can accept it, remember the press and fire it as soon as allowed. Implement one reusable `InputBuffer` helper (store the press timestamp per action, consume it when the action becomes available).
+2. **Hit flash.** A shared canvas-item shader with a `flash_amount` uniform that turns the sprite white for about 0.05 s on damage. Used by enemies and the player.
+3. **Hitstop.** On a kill or heavy hit, set `Engine.time_scale` very low (or pause the physics step) for 30 to 50 ms, then restore. Guard against overlapping calls (never stack or leave the time scale stuck).
+4. **Post-hit invulnerability (about 0.5 s) with sprite blink.** Prevents multi-hit pileup deaths. Shares the i-frame flag with dash.
+5. **Spawn warning.** Enemies appear after a short marker (about 0.5 s) and cannot attack for a short grace period after spawning. Never spawn within a minimum distance of the player.
+
+**Tier B: build during Phases 2 to 5**
+6. **Weapon-weighted screen shake.** Trauma-based shake on `Camera2D` (trauma value decays over time; offset = trauma squared times noise). Each `WeaponData` gets a `shake_amount`, so a shotgun kicks harder than a pistol.
+7. **Gun recoil kick.** On `weapon_fired`, offset the gun sprite backward 1 to 2 px and ease it back.
+8. **Wall sliding and corner correction.** Use `move_and_slide` with sliding enabled. Nudge the player around small corner overlaps. Disable enemy-body collision during dash i-frames.
+9. **Pickup magnet.** Drops within a short radius move toward the player with increasing speed.
+10. **Low-ammo and reload feedback.** Mag counter turns red when low, dry-click sound on empty, and a thin reload progress bar near the crosshair or player.
+
+**Tier C: polish phase**
+11. **Camera look-ahead.** Offset the camera a few pixels toward the aim direction, smoothed.
+12. **Audio pitch variation.** Randomize pitch by about 5% for shot, hit, and pickup sounds.
+13. **Auto-pause on losing window focus** (`NOTIFICATION_APPLICATION_FOCUS_OUT`).
+14. **Remember last equipped parts per gun** when swapping weapons at the Workbench.
+
+---
+
+## 13. Build Order (phases for opencode)
+
+Build and playtest after each phase. Difficulty tuning (telegraph timing, dash cooldown, damage numbers) happens once Phases 1 to 4 are playable.
+
+1. **Core feel, one test room:** `player.gd`, movement, aim, dash, one hardcoded weapon (pistol) with shooting, magazine, and reload, one chaser enemy, HUD for ammo and HP. **Include Game Feel Tier A (section 12b): input buffering, hit flash, hitstop, post-hit invulnerability, spawn warning.** Add Tier B items (6 to 10) as their related systems appear in Phases 2 to 5, and Tier C in the polish phase.
+2. **Weapon data layer:** `WeaponData`, `WeaponPart`, `WeaponInstance`, stat computation, `PartInventory`. Replace the hardcoded pistol with a data-driven one. Add all 4 base guns with default parts.
+3. **Active skills:** `ActiveSkillData`, `player_skill.gd`, the 4 skills, cooldown tracking per weapon.
+4. **Enemy variety and telegraphs:** all 5 behaviors, `telegraph.gd`.
+5. **Zones:** `zone_base`, combat zone with locked doors and spawn tables, portals.
+6. **Reward and Workbench:** `reward_system`, `reward_choice_ui`, `workbench_system`, `workbench_ui`, relief zone, reward zone. Add enough parts to test combinations (about 3 per slot per gun, plus signature parts).
+7. **Floors and bosses:** `floor_generator`, `FloorData`, zone selection, boss zone, one boss, difficulty scaling.
+8. **Meta and save:** `GameManager`, unlock pool, run summary screen.
+9. **Weapon visuals:** `WeaponAssembler` with real part sprites as they get drawn.
+10. **Polish:** hit feedback (screen shake/flash), audio hooks via `EventBus`, chiptune integration.
+11. **Quality-of-life pass:**
+    - Damage numbers (toggleable).
+    - Enemy health bars.
+    - Off-screen indicators for lobber AoEs and chargers.
+    - Colorblind-safe telegraphs (color plus shape/pattern, not color alone).
+    - Pause that fully halts the run, including the Workbench and reward screens.
+    - Lower priority: input buffering for dash and reload, run seed display, death recap screen, screen-shake/flash sliders, auto-save between zones, a visible current-build panel.
+
+---
+
+## 13b. Debug Tools, Vertical Slice, and Acceptance Criteria
+
+### Debug tools (start in Phase 1, extend as systems arrive)
+Toggle an overlay with `F1`. Debug builds only. Provide:
+- God mode, refill ammo, kill all enemies, skip current zone, jump to next floor.
+- Spawn enemy by id, give part by id, give/switch weapon by id.
+- Time scale slider (0.1x to 2x).
+- Overlay showing FPS, run seed, current floor/zone, equipped weapon's computed stats, and enemy count.
+- Godot's built-in "Visible Collision Shapes" for hitbox checks.
+
+These are essential for a roguelite: without them, testing a specific part, skill, or boss means replaying whole runs.
+
+### Vertical slice first (scope control)
+Before building everything in the full design, reach this smaller, fully playable target, then expand:
+- 1 floor, with combat, relief, reward, and boss zones.
+- 2 base guns (for example Pistol and Shotgun), each with its skill and signature part.
+- About 10 parts in total across the slots.
+- 3 enemy types (for example chaser, shooter, charger) and 1 boss.
+- Workbench and Reward working, a death-and-restart loop, and Game Feel Tier A.
+
+Only after this slice feels good, add the remaining guns, enemies, floors, meta-progression, and polish. If time is limited, a finished slice is a better outcome than a half-built full design.
+
+### Acceptance criteria per phase (a phase is done only when these pass)
+1. Move, aim, shoot, reload, and dash in a test room; kill a chaser; die and restart; no dropped inputs; stable 60 FPS.
+2. Equipping or removing a part changes computed stats correctly (verify via the debug overlay); every base gun fires distinctly; invalid slot/part combinations are rejected.
+3. Every skill triggers, respects its cooldown, and cooldown state stays with its weapon when swapping.
+4. Every enemy telegraphs before every damaging action, and a well-timed dash avoids the damage.
+5. A combat zone locks on entry, unlocks when cleared, and the portal leads to the next zone.
+6. Reward zone offers valid, non-duplicate choices; the Workbench equips parts; relief zone heals.
+7. A full floor including the boss can be completed, and floor 2 is measurably harder than floor 1.
+8. Unlocks persist across launches; a missing or corrupted save does not crash the game.
+
+---
+
+## 14. Open Decisions (resolve by playtesting or by the developer)
+
+- Exact part counts, stat values, and the rarity curve.
+- Final active skills per gun.
+- Number of floors per run and number of zones per floor.
+- Whether weapons can be found as pickups or only via Reward/Workbench.
+- Aim method for controller play.
+- Boss designs.
